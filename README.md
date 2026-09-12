@@ -11,6 +11,7 @@ This repository contains the Snakemake workflows and Python scripts necessary to
 
 ## Repository Structure
 
+```text
 coi_validation_pipeline/
 ├── scripts/
 │   ├── augment_merge.py
@@ -45,6 +46,7 @@ coi_validation_pipeline/
 ├── LICENSE
 ├── README.md
 └── Snakefile
+```
 
 ## Setup
 
