@@ -1,0 +1,33 @@
+name: coxi_pipeline
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  # Core Python
+  - python=3.10
+  
+  # Pipeline Management
+  - snakemake-minimal=7.32.4
+  
+  # Bioinformatics
+  - biopython=1.86
+  
+  # Data Manipulation
+  - pandas=2.3.3
+  - numpy=2.2.6
+  - scipy=1.15.2
+  
+  # Machine Learning
+  - scikit-learn=1.7.2
+  - xgboost=3.2.0
+  - lightgbm=4.6.0
+  - catboost=1.2.8
+  
+  # Model Interpretation
+  - shap=0.48.0
+  
+  # Visualization
+  - matplotlib=3.10.8
+  - seaborn=0.13.2
+  - plotly=6.6.0
