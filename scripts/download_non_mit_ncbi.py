@@ -92,6 +92,7 @@ def audit_refseq_download(fasta_file, report_file):
         print(full_report_text)
         
         # save to file 
+        os.makedirs(os.path.dirname(os.path.abspath(report_file)), exist_ok=True)
         with open(report_file, 'w', encoding='utf-8') as f_out:
             f_out.write(full_report_text)
             
@@ -107,6 +108,8 @@ def download_and_tag_refseq(output_file, email, total_to_download, batch_size=10
         print(f"Found existing file '{output_file}'. Skipping NCBI download.")
         return
 
+    os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
+    temp_output = f"{output_file}.tmp"
     Entrez.email = email 
     
     query = (
@@ -130,9 +133,12 @@ def download_and_tag_refseq(output_file, email, total_to_download, batch_size=10
     actual_to_download = min(total_to_download, count)
     print(f"Found {count:,} sequences matching criteria. Downloading {actual_to_download:,}...")
 
-    # writing the output to a gzipped FASTA file with taxonomically tagged headers
-    with gzip.open(output_file, "wt", encoding="utf-8") as out_f:
+    seen_ids = set()
+
+    # writing to a temporary file first so interrupted runs do not create incomplete outputs
+    with gzip.open(temp_output, "wt", encoding="utf-8") as out_f:
         for start in range(0, actual_to_download, batch_size):
+            current_batch_size = min(batch_size, actual_to_download - start)
             success = False
             attempts = 0
             
@@ -141,14 +147,20 @@ def download_and_tag_refseq(output_file, email, total_to_download, batch_size=10
                     # gb tag to pull taxonomy data
                     fetch_handle = Entrez.efetch(
                         db="nucleotide", rettype="gb", retmode="text",
-                        retstart=start, retmax=batch_size,
+                        retstart=start, retmax=current_batch_size,
                         webenv=webenv, query_key=query_key
                     )
                     
-                    # parsing GenBank
-                    records = SeqIO.parse(fetch_handle, "genbank")
+                    # buffer the entire batch in memory before writing to prevent retry duplicates
+                    batch_records = list(SeqIO.parse(fetch_handle, "genbank"))
+                    fetch_handle.close()
                     
-                    for record in records:
+                    batch_lines = []
+                    for record in batch_records:
+                        if record.id in seen_ids:
+                            continue
+                        seen_ids.add(record.id)
+
                         # extract the lineage list and species name
                         taxonomy = record.annotations.get('taxonomy', [])
                         organism = record.annotations.get('organism', 'Unknown').replace(" ", "_")
@@ -166,13 +178,13 @@ def download_and_tag_refseq(output_file, email, total_to_download, batch_size=10
                         lineage_string = f"root;Eukaryota;{';'.join(clades)};{organism}"
                         
                         # final header
-                        tagged_header = f">Negatives_Non_Mit|{record.id}###{lineage_string}\n"
-                        
-                        out_f.write(tagged_header)
-                        out_f.write(f"{str(record.seq)}\n")
+                        batch_lines.append(f">Negatives_Non_Mit|{record.id}###{lineage_string}\n")
+                        batch_lines.append(f"{str(record.seq)}\n")
                     
-                    current_progress = min(start + batch_size, actual_to_download)
-                    print(f"Progress: {current_progress:,}/{actual_to_download:,} saved & tagged.")
+                    out_f.writelines(batch_lines)
+                    
+                    current_progress = min(start + current_batch_size, actual_to_download)
+                    print(f"Progress: {current_progress:,}/{actual_to_download:,} saved & tagged (unique: {len(seen_ids):,}).")
                     
                     success = True
                     time.sleep(1) 
@@ -182,7 +194,8 @@ def download_and_tag_refseq(output_file, email, total_to_download, batch_size=10
                     print(f"Error at {start}, retrying ({attempts}/5)... Error details: {e}")
                     time.sleep(10) 
 
-    print(f"\nTask complete. All sequences saved to {output_file}.")
+    os.replace(temp_output, output_file)
+    print(f"\nTask complete. {len(seen_ids):,} unique sequences saved to {output_file}.")
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassif
 from sklearn.neural_network import MLPClassifier
 from xgboost import XGBClassifier
 from sklearn.metrics import accuracy_score, f1_score, roc_auc_score, roc_curve, auc
-from scipy.stats import ttest_rel
+from scipy.stats import t
 
 def load_hyperparameters(filepath):
     """Loads hyperparameters from a JSON file."""
@@ -52,6 +52,26 @@ def load_hyperparameters(filepath):
             params['hidden_layer_sizes'] = tuple(params['hidden_layer_sizes'])
             
         return params
+
+def nadeau_bengio_ttest(scores_a, scores_b, test_train_ratio):
+    """
+    Performs the Nadeau and Bengio (2003) corrected resampled paired t-test
+    to account for overlapping training sets across k-fold cross-validation.
+    """
+    diffs = np.asarray(scores_a) - np.asarray(scores_b)
+    k = len(diffs)
+    mean_diff = np.mean(diffs)
+    var_diff = np.var(diffs, ddof=1)
+
+    if np.isclose(var_diff, 0.0):
+        if np.isclose(mean_diff, 0.0):
+            return np.nan, np.nan
+        return np.inf * np.sign(mean_diff), 0.0
+
+    corrected_se = np.sqrt(((1.0 / k) + test_train_ratio) * var_diff)
+    t_stat = mean_diff / corrected_se
+    p_value = 2.0 * t.sf(np.abs(t_stat), df=k - 1)
+    return t_stat, p_value
 
 def run_cv_comparison(args):
     print("Running 10-Fold CV Model Comparison (RF, HistGB, XGBoost, NN)...")
@@ -80,6 +100,7 @@ def run_cv_comparison(args):
 
     cv_metrics = {name: {'acc': [], 'f1': [], 'roc': []} for name in models.keys()}
     oof_data = {name: {'y_true': [], 'y_prob': []} for name in models.keys()}
+    fold_ratios = []
 
     # cross-validation loop
     for fold in range(1, 11):
@@ -95,6 +116,8 @@ def run_cv_comparison(args):
         y_train = fold_train['Label']
         X_test_raw = fold_test.drop(columns=['Header', 'Label', 'Length'], errors='ignore')
         y_test = fold_test['Label']
+
+        fold_ratios.append(len(y_test) / len(y_train))
 
         # scaler before folds 
         scaler = StandardScaler()
@@ -114,6 +137,8 @@ def run_cv_comparison(args):
             # save predictions for the global ROC curve
             oof_data[model_name]['y_true'].extend(y_test)
             oof_data[model_name]['y_prob'].extend(y_prob)
+
+    mean_test_train_ratio = float(np.mean(fold_ratios))
 
     # hold-out test evaluation
     print("\nTraining on Full Training Set and Evaluating on Hold-Out Test Set...")
@@ -211,22 +236,24 @@ def run_cv_comparison(args):
 
     md_content += f"\n**Winner based on CV F1-Score:** {winner_name}\n"
 
-    print("\nCalculating pairwise statistical significance for all models...")
-    md_content += f"\n## 4. Pairwise Statistical Significance (CV Folds Paired t-tests)\n"
-    md_content += "Comparing the models against each other across all 10 folds to determine true rankings.\n\n"
+    print("\nCalculating pairwise statistical significance (Nadeau-Bengio corrected t-tests)...")
+    md_content += "\n## 4. Pairwise Statistical Significance (Nadeau-Bengio Corrected Resampled t-tests)\n"
+    md_content += f"Comparing the models against each other across all 10 folds using the Nadeau-Bengio variance correction ($n_{{\\text{{test}}}}/n_{{\\text{{train}}}} = {mean_test_train_ratio:.4f}$, $df = 9$) to account for overlapping training sets.\n\n"
     
     for model_A, model_B in itertools.combinations(ranked_models, 2):
         scores_A = cv_metrics[model_A]['f1']
         scores_B = cv_metrics[model_B]['f1']
         
-        t_stat, p_value = ttest_rel(scores_A, scores_B)
+        t_stat, p_value = nadeau_bengio_ttest(scores_A, scores_B, mean_test_train_ratio)
         
         md_content += f"### **{model_A}** vs **{model_B}**\n"
         
         if np.isnan(p_value):
+            md_content += "- **t-statistic:** NaN\n"
             md_content += "- **P-value:** NaN (Models produced perfectly identical scores)\n"
-            md_content += f"- **Conclusion:** The models are perfectly tied.\n\n"
+            md_content += "- **Conclusion:** The models are perfectly tied.\n\n"
         else:
+            md_content += f"- **t-statistic:** {t_stat:.4f}\n"
             md_content += f"- **P-value:** {p_value:.5f}\n"
             if p_value < 0.05:
                 md_content += f"- **Conclusion:** The difference is **statistically significant** (p < 0.05). {model_A} mathematically outperforms {model_B}.\n\n"

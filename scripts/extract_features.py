@@ -43,8 +43,6 @@ def process_sequence(header, seq_raw, label=""):
     seq = "".join(b for b in seq if b in bases)
     length = len(seq)
     
-    if length < 10: return None
-    
     counts = Counter(seq)
     a, c, g, t = counts["A"], counts["C"], counts["G"], counts["T"]
     

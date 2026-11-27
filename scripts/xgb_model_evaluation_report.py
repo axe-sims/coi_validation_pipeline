@@ -85,14 +85,14 @@ def run_xgb_comprehensive_report(args):
     df_gain_top = df_gain.sort_values('Gain', ascending=True).tail(20)
     plt.figure(figsize=(10, 8))
     plt.barh(df_gain_top['Feature'], df_gain_top['Gain'], color='royalblue', edgecolor='black')
-    plt.title("Top 20 Features by Accuracy GAIN", fontsize=16)
+    plt.title("Top 20 Features by Average GAIN", fontsize=16)
     plt.xlabel("Average Information Gain"); plt.grid(axis='x', linestyle='--', alpha=0.7)
     plt.tight_layout(); plt.savefig(args.out_gain, dpi=300); plt.close()
 
     df_weight_top = df_weight.sort_values('Weight', ascending=True).tail(20)
     plt.figure(figsize=(10, 8))
     plt.barh(df_weight_top['Feature'], df_weight_top['Weight'], color='mediumseagreen', edgecolor='black')
-    plt.title("Top 20 Features by Usage FREQUENCY (Weight)", fontsize=16)
+    plt.title("Top 20 Features by Usage Frequency (WEIGHT)", fontsize=16)
     plt.xlabel("Number of Splits Using this Feature"); plt.grid(axis='x', linestyle='--', alpha=0.7)
     plt.tight_layout(); plt.savefig(args.out_weight, dpi=300); plt.close()
 
