@@ -32,16 +32,13 @@ import re
 
 def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train_out, test_out, report_out, plot_class, plot_feat, plot_kmers, plot_taxa, plot_corr):
     print("Loading numerical features...")
-    train_feat_df = pd.read_csv(train_in)
-    test_feat_df = pd.read_csv(test_in)
+    train_feat_df = pd.read_csv(train_in).drop_duplicates(subset=['Header'])
+    test_feat_df = pd.read_csv(test_in).drop_duplicates(subset=['Header'])
+    original_feat_cols = list(train_feat_df.columns)
     
     print("Loading taxonomy metadata...")
-    train_meta_df = pd.read_csv(train_meta_in)
-    test_meta_df = pd.read_csv(test_meta_in)
-    
-    print("Merging features and metadata using 'Header'...")
-    train_df = pd.merge(train_feat_df, train_meta_df, on='Header', how='inner')
-    test_df = pd.merge(test_feat_df, test_meta_df, on='Header', how='inner')
+    train_meta_df = pd.read_csv(train_meta_in).drop_duplicates(subset=['Header'])
+    test_meta_df = pd.read_csv(test_meta_in).drop_duplicates(subset=['Header'])
     
     # extracting sequence origins based on header tags
     print("Extracting sequence origins...")
@@ -56,21 +53,21 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
         else: 
             return 'Other'
 
-    train_df['Origin'] = train_df['Header'].apply(get_origin)
-    test_df['Origin'] = test_df['Header'].apply(get_origin)
+    train_feat_df['Origin'] = train_feat_df['Header'].apply(get_origin)
+    test_feat_df['Origin'] = test_feat_df['Header'].apply(get_origin)
     
-    # basic checks
-    null_count_train = train_df.isnull().sum().sum()
-    null_count_test = test_df.isnull().sum().sum()
+    # basic checks (using original deduplicated feature data)
+    null_count_train = train_feat_df.isnull().sum().sum()
+    null_count_test = test_feat_df.isnull().sum().sum()
     
-    dist_train = train_df['Label'].value_counts(normalize=True) * 100
-    dist_test = test_df['Label'].value_counts(normalize=True) * 100
+    dist_train = train_feat_df['Label'].value_counts(normalize=True) * 100
+    dist_test = test_feat_df['Label'].value_counts(normalize=True) * 100
     
-    origin_dist_train = train_df['Origin'].value_counts()
-    origin_dist_test = test_df['Origin'].value_counts()
+    origin_dist_train = train_feat_df['Origin'].value_counts()
+    origin_dist_test = test_feat_df['Origin'].value_counts()
 
     # correlation analysis (numerical) 
-    numeric_train = train_df.select_dtypes(include=[np.number]).drop(columns=['Label'], errors='ignore') 
+    numeric_train = train_feat_df.select_dtypes(include=[np.number]).drop(columns=['Label'], errors='ignore') 
     
     corr_matrix_train = numeric_train.corr() 
     corr_matrix_abs = corr_matrix_train.abs()
@@ -80,7 +77,7 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
     to_drop = [column for column in upper.columns if any(upper[column] > 0.95)]
 
     # feature correlation with label 
-    label_corrs_train = train_df.select_dtypes(include=[np.number]).corr()['Label'].drop('Label', errors='ignore')
+    label_corrs_train = train_feat_df.select_dtypes(include=[np.number]).corr()['Label'].drop('Label', errors='ignore')
     top_label_corrs_tr = label_corrs_train.reindex(label_corrs_train.abs().sort_values(ascending=False).index).head(10)
     label_corr_str_tr = "\n".join([f"{i+1}. {feat:<20} r = {r_val:>7.4f}" for i, (feat, r_val) in enumerate(top_label_corrs_tr.items())])
 
@@ -116,16 +113,16 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
     else:
         print("Not enough highly correlated features to generate a heatmap.")
 
-    # class distribution plots
+    # class distribution plots (using original deduplicated feature data)
     print("Generating Class Distribution Plots...")
     fig, axes = plt.subplots(1, 2, figsize=(14, 6), sharey=True) 
     sns.set_theme(style="whitegrid")
     
-    sns.countplot(data=train_df, x='Label', color="#C3B1E1", edgecolor='gray', linewidth=2, ax=axes[0])
+    sns.countplot(data=train_feat_df, x='Label', color="#C3B1E1", edgecolor='gray', linewidth=2, ax=axes[0])
     axes[0].set_title('Class Distribution in Training Set', fontsize=14, fontweight='bold')
     axes[0].bar_label(axes[0].containers[0], fmt='%d', label_type='edge', padding=5, fontsize=12) 
     
-    sns.countplot(data=test_df, x='Label', color="#F7DC6F", edgecolor='gray', linewidth=2, ax=axes[1])
+    sns.countplot(data=test_feat_df, x='Label', color="#F7DC6F", edgecolor='gray', linewidth=2, ax=axes[1])
     axes[1].set_title('Class Distribution in Test Set', fontsize=14, fontweight='bold')
     axes[1].bar_label(axes[1].containers[0], fmt='%d', label_type='edge', padding=5, fontsize=12) 
     
@@ -138,7 +135,7 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
     print("Generating Feature Density Plots...")
     all_numeric_features = [col for col in numeric_train.columns]
     features_to_plot = [col for col in all_numeric_features if not re.fullmatch(r'[ACGT]{2,}', col.upper())]
-    existing_features = [f for f in features_to_plot if f in train_df.columns]
+    existing_features = [f for f in features_to_plot if f in train_feat_df.columns]
     
     if existing_features:
         num_features = len(existing_features)
@@ -147,7 +144,7 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
         axes = axes.flatten() 
 
         for i, feature in enumerate(existing_features):
-            sns.kdeplot(data=train_df, x=feature, hue='Label', fill=True, common_norm=False, alpha=0.5, ax=axes[i], palette='viridis')
+            sns.kdeplot(data=train_feat_df, x=feature, hue='Label', fill=True, common_norm=False, alpha=0.5, ax=axes[i], palette='viridis')
             axes[i].set_title(f'Distribution of {feature} by Class')
 
         for j in range(i + 1, len(axes)):
@@ -158,7 +155,7 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
 
     # k-mer distribution plots (top 20 by correlation)
     print("Generating K-mer Density Plots...")
-    kmer_features = [col for col in all_numeric_features if re.fullmatch(r'[ACGT]{2,}', col.upper()) and col in train_df.columns]
+    kmer_features = [col for col in all_numeric_features if re.fullmatch(r'[ACGT]{2,}', col.upper()) and col in train_feat_df.columns]
     
     if kmer_features:
         kmer_corrs = label_corrs_train[label_corrs_train.index.isin(kmer_features)].abs().sort_values(ascending=False)
@@ -174,7 +171,7 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
             axes = axes.flatten()
             
         for i, feature in enumerate(top_kmers):
-            sns.kdeplot(data=train_df, x=feature, hue='Label', fill=True, common_norm=False, alpha=0.5, ax=axes[i], palette='viridis')
+            sns.kdeplot(data=train_feat_df, x=feature, hue='Label', fill=True, common_norm=False, alpha=0.5, ax=axes[i], palette='viridis')
             axes[i].set_title(f'Distribution of Top K-mer: {feature}')
 
         for j in range(i + 1, len(axes)):
@@ -183,10 +180,13 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
         plt.savefig(plot_kmers)
         plt.close()
 
-    # taxonomic bias & origin analysis
+    # taxonomic bias & origin analysis (using merged taxonomy metadata)
+    print("Merging features and metadata using 'Header' for taxonomic analysis...")
+    train_taxa_df = pd.merge(train_feat_df, train_meta_df, on='Header', how='inner')
+    
     print("Performing Taxonomic & Origin Analysis...")
     taxa_cols = ['Phylum', 'Class', 'Order', 'Family', 'Genus']
-    available_taxa = [col for col in taxa_cols if col in train_df.columns]
+    available_taxa = [col for col in taxa_cols if col in train_taxa_df.columns]
     
     plural_map = {'Phylum': 'Phyla', 'Class': 'Classes', 'Order': 'Orders', 'Family': 'Families', 'Genus': 'Genera'}
     origin_color_map = {'MIDORI2': "#7C29AD", 'NCBI': "#E16060", 'MetaCOXI': "#C7C22D", 'Other': "#C6B9B9"}
@@ -202,7 +202,7 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
         for i, rank in enumerate(available_taxa):
             rank_plural = plural_map.get(rank, rank + 's')
             
-            group_stats = train_df.groupby(rank)['Label'].agg(['count', 'mean']).reset_index()
+            group_stats = train_taxa_df.groupby(rank)['Label'].agg(['count', 'mean']).reset_index()
             group_stats.rename(columns={'count': 'Total_Sequences', 'mean': 'Pos_Rate'}, inplace=True)
             group_stats['Neg_Rate'] = 1.0 - group_stats['Pos_Rate']
             group_stats = group_stats.sort_values(by='Total_Sequences', ascending=False)
@@ -215,7 +215,7 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
             taxa_md_tables += "\n"
 
             top_cats = group_stats.head(15)[rank].tolist()
-            plot_df = train_df[train_df[rank].isin(top_cats)].copy()
+            plot_df = train_taxa_df[train_taxa_df[rank].isin(top_cats)].copy()
 
             # sequence label distribution
             cross_tab_label = pd.crosstab(plot_df[rank], plot_df['Label'], normalize='index') * 100
@@ -248,7 +248,7 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
 
     # dropping highly correlated features
     print(f"Dropping {len(to_drop)} highly correlated numerical features...")
-    cols_to_keep = [col for col in train_feat_df.columns if col not in to_drop] 
+    cols_to_keep = [col for col in original_feat_cols if col not in to_drop] 
     
     train_final_df = train_feat_df[cols_to_keep] 
     test_final_df = test_feat_df[cols_to_keep]
@@ -278,7 +278,7 @@ def run_full_preprocessing(train_in, test_in, train_meta_in, test_meta_in, train
     with open(report_out, "w", encoding="utf-8") as f:
         f.write("# EDA & Preprocessing Report\n\n")
         f.write("## 1. Dataset Overview\n\n")
-        f.write(f"- **Total Sequences Processed**: {len(train_df) + len(test_df):,}\n")
+        f.write(f"- **Total Sequences Processed**: {len(train_feat_df) + len(test_feat_df):,}\n")
         f.write(f"- **Missing Values Found (Train)**: {null_count_train}\n")
         f.write(f"- **Missing Values Found (Test)**: {null_count_test}\n\n")
         

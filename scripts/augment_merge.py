@@ -9,9 +9,10 @@ It divides sequence lengths into "bins" (300-400bp, 400-500bp, etc) and
 extracts random chunks from longer sequences until every bin reaches the 
 specified '--target_count'. 
 
-It scans the required '--existing' dataset to count the sequences already 
-present in each bin, and then extracts random chunks from longer sequences 
-in the source file until every bin reaches the specified '--target_count'. 
+It scans the required '--existing' dataset to count the unique sequences 
+already present in each bin, checks for duplicate headers and sequences across 
+inputs and generated fragments, and extracts random chunks from longer 
+sequences in the source file until every bin reaches '--target_count'. 
 
 Basic Usage:
     python augment_merge.py -i source.fasta.gz --existing current_data.fasta.gz -o balanced_data.fasta.gz --target_count 1000
@@ -25,6 +26,10 @@ import sys
 import gzip
 from Bio import SeqIO
 from Bio.SeqRecord import SeqRecord
+
+def get_fasta_header(record):
+    desc = (record.description or "").strip()
+    return desc if desc else record.id.strip()
 
 def generate_binned_fragments(args):
     if args.seed is not None:
@@ -47,16 +52,35 @@ def generate_binned_fragments(args):
         
     print(f"Target limit: {args.target_count} sequences per bin.")
 
-    all_final_records = [] 
+    all_final_records = []
+    seen_headers = set()
+    seen_seqs = set()
+
+    existing_scanned = 0
+    existing_dup_headers = 0
+    existing_dup_seqs = 0
     
-    # scan the existing dataset
+    # scan and deduplicate the existing dataset before counting bins
     print(f"\nScanning existing dataset: {args.existing}")
     handle = gzip.open(args.existing, "rt") if args.existing.endswith('.gz') else open(args.existing, "r")
 
     for record in SeqIO.parse(handle, "fasta"):
+        existing_scanned += 1
+        header = get_fasta_header(record)
+        seq_str = str(record.seq).upper()
+
+        if header in seen_headers:
+            existing_dup_headers += 1
+            continue
+
+        if seq_str in seen_seqs:
+            existing_dup_seqs += 1
+
+        seen_headers.add(header)
+        seen_seqs.add(seq_str)
+        all_final_records.append(record)
+
         seq_length = len(record.seq)
-        all_final_records.append(record) 
-        
         for b in bins:
             if b['min'] <= seq_length <= b['max']:
                 b['count'] += 1
@@ -64,6 +88,9 @@ def generate_binned_fragments(args):
                     b['full'] = True
                 break
     handle.close()
+
+    if existing_dup_headers > 0:
+        print(f"  [!] Removed {existing_dup_headers} duplicate headers found in existing dataset.")
 
     print("\nCurrent Bin Status (Before Fragmentation)")
     for b in bins:
@@ -76,8 +103,12 @@ def generate_binned_fragments(args):
 
     handle = gzip.open(args.input, "rt") if args.input.endswith('.gz') else open(args.input, "r")
 
+    source_seen_headers = set()
+    source_dup_headers = 0
     seqs_processed = 0
     new_fragments_count = 0
+    frag_dup_headers_avoided = 0
+    frag_dup_seqs = 0
     short_seqs_skipped = 0
     long_seqs_skipped = 0 
     excluded_seqs_skipped = 0
@@ -87,6 +118,12 @@ def generate_binned_fragments(args):
         if args.exclude_tag and args.exclude_tag in record.id:
             excluded_seqs_skipped += 1
             continue
+
+        source_header = get_fasta_header(record)
+        if source_header in source_seen_headers:
+            source_dup_headers += 1
+            continue
+        source_seen_headers.add(source_header)
 
         seq_length = len(record.seq)
         
@@ -120,10 +157,21 @@ def generate_binned_fragments(args):
                 new_id = f"{acc_part}_FRAG_{start_idx}-{end_idx}bp###{tax_part}"
             else:
                 new_id = f"{record.id}_FRAG_{start_idx}-{end_idx}bp"
+
+            # prevent duplicate fragment headers from entering bins or final output
+            if new_id in seen_headers:
+                frag_dup_headers_avoided += 1
+                continue
+
+            frag_seq_str = str(fragment_seq).upper()
+            if frag_seq_str in seen_seqs:
+                frag_dup_seqs += 1
                 
             # preventing Biopython from duplicating the header string
             frag_record = SeqRecord(fragment_seq, id=new_id, description="")
             
+            seen_headers.add(new_id)
+            seen_seqs.add(frag_seq_str)
             all_final_records.append(frag_record)
             chosen_bin['count'] += 1
             new_fragments_count += 1
@@ -138,6 +186,11 @@ def generate_binned_fragments(args):
 
     handle.close()
 
+    # final integrity assertion before writing
+    final_headers = [get_fasta_header(r) for r in all_final_records]
+    remaining_dup_headers = len(final_headers) - len(set(final_headers))
+    assert remaining_dup_headers == 0, f"Duplicate headers detected before saving: {remaining_dup_headers}"
+
     print("\n" + "-" * 50)
     print("Saving Merged Dataset...")
     random.shuffle(all_final_records)
@@ -151,12 +204,21 @@ def generate_binned_fragments(args):
             with open(args.output, "w") as out_handle:
                 SeqIO.write(all_final_records, out_handle, "fasta")
                 
-        print(f"Original Sequences Retained : {len(all_final_records) - new_fragments_count}")
+        print(f"Existing Records Scanned  : {existing_scanned}")
+        print(f"Existing Unique Retained  : {len(all_final_records) - new_fragments_count}")
         print(f"New Fragments Generated   : {new_fragments_count}")
-        print(f"Total Sequences in Output : {len(all_final_records)}")
+        print(f"Total Unique in Output    : {len(all_final_records)}")
         print(f"Skipped (Excluded Tag)    : {excluded_seqs_skipped}")
         print(f"Skipped (Too Short)       : {short_seqs_skipped}")
         print(f"Skipped (Too Long)        : {long_seqs_skipped}")
+        print("-" * 50)
+        print("Duplicate Audit:")
+        print(f"  - Duplicate headers removed from --existing : {existing_dup_headers}")
+        print(f"  - Duplicate headers skipped in --input      : {source_dup_headers}")
+        print(f"  - Duplicate fragment headers avoided        : {frag_dup_headers_avoided}")
+        print(f"  - Remaining duplicate headers in output     : {remaining_dup_headers}")
+        print(f"  - Identical sequences (different headers)   : {existing_dup_seqs + frag_dup_seqs}")
+        print("-" * 50)
         print(f"Saved cleanly to: {args.output}")
 
     else:
